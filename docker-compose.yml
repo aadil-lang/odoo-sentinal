@@ -1,0 +1,101 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-odoo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - odoo-db-data:/var/lib/postgresql/data/pgdata
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-odoo} -d ${POSTGRES_DB:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  odoo:
+    image: odoo:18.0
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${ODOO_HOST_PORT:-8069}:8069"
+    environment:
+      HOST: db
+      PORT: 5432
+      USER: ${POSTGRES_USER:-odoo}
+      PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+    volumes:
+      - odoo-web-data:/var/lib/odoo
+      - ./scripts:/mnt/scripts:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8069/web/health', timeout=3)"
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  sentinel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    user: "10001:10001"
+    depends_on:
+      odoo:
+        condition: service_healthy
+    ports:
+      - "${SENTINEL_PORT:-8080}:8080"
+    environment:
+      ODOO_URL: http://odoo:8069
+      ODOO_DB: ${ODOO_DB:-odoodb}
+      ODOO_USERNAME: ${ODOO_USERNAME:-admin}
+      ODOO_PASSWORD: ${ODOO_PASSWORD:?ODOO_PASSWORD must be set in .env}
+      ODOO_TIMEOUT_SECONDS: ${ODOO_TIMEOUT_SECONDS:-30}
+      SENTINEL_STATE_DB_PATH: /app/data/sentinel_state.db
+      SENTINEL_HOST: 0.0.0.0
+      SENTINEL_PORT: 8080
+      SENTINEL_POLL_INTERVAL_SECONDS: ${SENTINEL_POLL_INTERVAL_SECONDS:-60}
+      SENTINEL_LOG_LEVEL: ${SENTINEL_LOG_LEVEL:-INFO}
+      SENTINEL_LLM_ENABLED: ${SENTINEL_LLM_ENABLED:-false}
+      SENTINEL_LLM_PROVIDER: ${SENTINEL_LLM_PROVIDER:-openai_compatible}
+      SENTINEL_LLM_BASE_URL: ${SENTINEL_LLM_BASE_URL:-http://localhost:11434/v1}
+      SENTINEL_LLM_API_KEY: ${SENTINEL_LLM_API_KEY:-}
+      SENTINEL_LLM_MODEL: ${SENTINEL_LLM_MODEL:-llama3.1:8b}
+      SENTINEL_LLM_TIMEOUT_SECONDS: ${SENTINEL_LLM_TIMEOUT_SECONDS:-10.0}
+      SENTINEL_LLM_MAX_RETRIES: ${SENTINEL_LLM_MAX_RETRIES:-1}
+      SENTINEL_LLM_MAX_TOKENS: ${SENTINEL_LLM_MAX_TOKENS:-350}
+      SENTINEL_LLM_DAILY_REQUEST_LIMIT: ${SENTINEL_LLM_DAILY_REQUEST_LIMIT:-200}
+      SENTINEL_LLM_DAILY_TOKEN_LIMIT: ${SENTINEL_LLM_DAILY_TOKEN_LIMIT:-100000}
+      SENTINEL_APPROVAL_SIGNING_SECRET: ${SENTINEL_APPROVAL_SIGNING_SECRET:?SENTINEL_APPROVAL_SIGNING_SECRET must be set in .env}
+      SENTINEL_APPROVAL_API_TOKEN: ${SENTINEL_APPROVAL_API_TOKEN:?SENTINEL_APPROVAL_API_TOKEN must be set in .env}
+      SENTINEL_APPROVAL_TTL_SECONDS: ${SENTINEL_APPROVAL_TTL_SECONDS:-3600}
+    volumes:
+      - sentinel-state-data:/app/data
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  odoo-db-data:
+  odoo-web-data:
+  sentinel-state-data:
